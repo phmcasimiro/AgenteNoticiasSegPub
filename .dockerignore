@@ -11,3 +11,5 @@ venv/
 data/*.db
 logs/
 .DS_Store
+auth_config.yaml
+app.log

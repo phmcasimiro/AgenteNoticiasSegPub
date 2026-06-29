@@ -1,5 +1,5 @@
 # Build Stage
-FROM python:3.10-slim as builder
+FROM python:3.12-slim as builder
 
 WORKDIR /app
 
@@ -15,7 +15,7 @@ COPY requirements.txt .
 RUN pip install --user --no-cache-dir -r requirements.txt
 
 # Runtime Stage
-FROM python:3.10-slim
+FROM python:3.12-slim
 
 WORKDIR /app
 

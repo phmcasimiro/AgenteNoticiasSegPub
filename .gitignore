@@ -1,10 +1,13 @@
 .env
 auth_config.yaml
 
-data/*.db
+data/
 __pycache__/
 *.pyc
 venv/
 .vscode/
 
 *.log
+*.bak
+
+

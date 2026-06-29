@@ -1,93 +1,151 @@
-import sqlite3
 import os
+from datetime import datetime
 from typing import List
-from .models import NewsItem
+from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession, async_sessionmaker
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+from sqlalchemy import String, Text, select, or_
 from .logging_config import setup_logging
 
 logger = setup_logging()
 
-# Using absolute path relative to project root or configured via env
-# For now, placing it in data/ folder similar to previous db
-DB_PATH = os.path.join("data", "historico_noticias.db")
+DATABASE_URL = os.getenv(
+    "DATABASE_URL",
+    "sqlite+aiosqlite:///./data/historico_noticias.db",
+)
 
-def get_connection():
-    os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
-    conn = sqlite3.connect(DB_PATH)
-    conn.row_factory = sqlite3.Row
-    return conn
+USE_POSTGIS = os.getenv("USE_POSTGIS", "false").lower() == "true"
 
-def init_db():
-    conn = get_connection()
-    cursor = conn.cursor()
-    cursor.execute("""
-        CREATE TABLE IF NOT EXISTS noticias (
-            id TEXT PRIMARY KEY,
-            title TEXT,
-            url TEXT,
-            publishedAt TEXT,
-            source TEXT,
-            snippet TEXT,
-            language TEXT
-        )
-    """)
-    cursor.execute("""
-        CREATE TABLE IF NOT EXISTS logs (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            timestamp TEXT,
-            level TEXT,
-            message TEXT
-        )
-    """)
-    conn.commit()
-    conn.close()
+if USE_POSTGIS and "postgresql" in DATABASE_URL:
+    from geoalchemy2 import Geometry
+
+engine = create_async_engine(DATABASE_URL, echo=False)
+async_session = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class Noticia(Base):
+    __tablename__ = "noticias"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    title: Mapped[str] = mapped_column(Text)
+    url: Mapped[str] = mapped_column(Text)
+    publishedAt: Mapped[str] = mapped_column(String(32))
+    source: Mapped[str] = mapped_column(String(128))
+    snippet: Mapped[str] = mapped_column(Text, default="")
+    language: Mapped[str] = mapped_column(String(8), default="pt")
+
+    if USE_POSTGIS and "postgresql" in DATABASE_URL:
+        location = mapped_column(Geometry("POINT", srid=4326), nullable=True)
+
+
+class LogEntry(Base):
+    __tablename__ = "logs"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    timestamp: Mapped[str] = mapped_column(String(32))
+    level: Mapped[str] = mapped_column(String(16))
+    message: Mapped[str] = mapped_column(Text)
+
+
+async def init_db():
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
     logger.info("Database initialized/checked.")
 
-def insert_log(level: str, message: str):
-    """Inserts a log entry into the database."""
+
+async def save_to_db(items):
+    async with async_session() as session:
+        count = 0
+        for item in items:
+            try:
+                existing = await session.get(Noticia, item.id)
+                if not existing:
+                    noticia = Noticia(
+                        id=item.id,
+                        title=item.title,
+                        url=item.url,
+                        publishedAt=(
+                            item.publishedAt.isoformat()
+                            if isinstance(item.publishedAt, datetime)
+                            else str(item.publishedAt)
+                        ),
+                        source=item.source,
+                        snippet=item.snippet,
+                        language=item.language,
+                    )
+                    session.add(noticia)
+                    count += 1
+            except Exception as e:
+                logger.error(f"Error saving item {item.id}: {e}")
+        await session.commit()
+        if count > 0:
+            logger.info(f"Saved {count} new items to DB.")
+
+
+async def search_db(q: str) -> List:
+    async with async_session() as session:
+        query = f"%{q}%"
+        stmt = (
+            select(Noticia)
+            .where(or_(Noticia.title.like(query), Noticia.snippet.like(query)))
+            .order_by(Noticia.publishedAt.desc())
+        )
+        result = await session.execute(stmt)
+        rows = result.scalars().all()
+        from .models import NewsItem
+        return [
+            NewsItem(
+                id=r.id,
+                title=r.title,
+                url=r.url,
+                publishedAt=datetime.fromisoformat(r.publishedAt) if r.publishedAt else datetime.now(),
+                source=r.source,
+                snippet=r.snippet,
+                language=r.language,
+            )
+            for r in rows
+        ]
+
+
+async def get_recent_news_db(limit: int = 50) -> List:
+    async with async_session() as session:
+        stmt = select(Noticia).order_by(Noticia.publishedAt.desc()).limit(limit)
+        result = await session.execute(stmt)
+        rows = result.scalars().all()
+        from .models import NewsItem
+        return [
+            NewsItem(
+                id=r.id,
+                title=r.title,
+                url=r.url,
+                publishedAt=datetime.fromisoformat(r.publishedAt) if r.publishedAt else datetime.now(),
+                source=r.source,
+                snippet=r.snippet,
+                language=r.language,
+            )
+            for r in rows
+        ]
+
+
+async def check_existing_ids(ids: List[str]) -> set:
+    async with async_session() as session:
+        stmt = select(Noticia.id).where(Noticia.id.in_(ids))
+        result = await session.execute(stmt)
+        return {row[0] for row in result.fetchall()}
+
+
+async def insert_log(level: str, message: str):
     try:
-        conn = get_connection()
-        cursor = conn.cursor()
-        from datetime import datetime
-        cursor.execute("INSERT INTO logs (timestamp, level, message) VALUES (?, ?, ?)", 
-                      (datetime.now().isoformat(), level, message))
-        conn.commit()
-        conn.close()
+        async with async_session() as session:
+            entry = LogEntry(
+                timestamp=datetime.now().isoformat(),
+                level=level,
+                message=message,
+            )
+            session.add(entry)
+            await session.commit()
     except Exception:
-        # Avoid recursion or crashes in logging
         pass
-
-def save_to_db(items: List[NewsItem]):
-    conn = get_connection()
-    cursor = conn.cursor()
-    count = 0
-    for item in items:
-        try:
-            cursor.execute("""
-                INSERT OR IGNORE INTO noticias (id, title, url, publishedAt, source, snippet, language)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
-            """, (item.id, item.title, item.url, item.publishedAt.isoformat(), item.source, item.snippet, item.language))
-            if cursor.rowcount > 0: count += 1
-        except Exception as e:
-            logger.error(f"Error saving item {item.id}: {e}")
-            
-    conn.commit()
-    conn.close()
-    if count > 0:
-        logger.info(f"Saved {count} new items to DB.")
-
-def search_db(q: str) -> List[NewsItem]:
-    conn = get_connection()
-    cursor = conn.cursor()
-    query = f"%{q}%"
-    cursor.execute("SELECT * FROM noticias WHERE title LIKE ? OR snippet LIKE ? ORDER BY publishedAt DESC", (query, query))
-    rows = cursor.fetchall()
-    conn.close()
-    return [NewsItem(**dict(r)) for r in rows]
-
-def get_recent_news_db(limit: int = 50) -> List[NewsItem]:
-    conn = get_connection()
-    cursor = conn.cursor()
-    cursor.execute("SELECT * FROM noticias ORDER BY publishedAt DESC LIMIT ?", (limit,))
-    rows = cursor.fetchall()
-    conn.close()
-    return [NewsItem(**dict(r)) for r in rows]
