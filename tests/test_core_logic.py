@@ -1,28 +1,21 @@
 import pytest
 import sqlite3
-import os
 from datetime import datetime
 from unittest.mock import MagicMock, patch
 from backend.models import NewsItem
-from backend.database import get_connection, save_to_db, search_db, init_db
-
-# --- Tests de Banco de Dados ---
-# Usamos um banco em memória para isolamento total
-# Usamos um banco em memória para isolamento total
-# IMPORTANT: In-memory SQLite (:memory:) is fresh per connection unless shared via URI?cache=shared or same object.
-# Since app logic calls get_connection() every time, we must patch get_connection to return the SAME connection object.
+from backend.database import get_connection, save_to_db, search_db, filter_new_items, init_db
+from backend.fetchers import NewsFetcher
 
 @pytest.fixture
 def mock_db_path(monkeypatch):
-    """Override get_connection using a custom proxy class"""
-    
+    """Bypass banco de dados real em arquivo usando banco SQLite em memória isolado"""
     real_conn = sqlite3.connect(":memory:")
     real_conn.row_factory = sqlite3.Row
     
     class ConnectionProxy:
         def __init__(self, conn):
             self.conn = conn
-            self.row_factory = sqlite3.Row # support attribute access
+            self.row_factory = sqlite3.Row
         
         def cursor(self):
             return self.conn.cursor()
@@ -34,93 +27,79 @@ def mock_db_path(monkeypatch):
             return self.conn.execute(sql, params)
             
         def close(self):
-            # No-op
             pass
             
         def __getattr__(self, name):
-            # Delegate other attributes
             return getattr(self.conn, name)
 
     proxy = ConnectionProxy(real_conn)
-    
     monkeypatch.setattr("backend.database.get_connection", lambda: proxy)
-    
-    # Initialize DB
     init_db()
-    
     yield
-    
     real_conn.close()
 
 def test_save_and_retrieve_news(mock_db_path):
-    """Test saving items and searching for them"""
+    """Testa se matérias da PCDF são salvas e recuperadas no SQLite"""
     item = NewsItem(
-        id="test_id_123",
-        title="Police Operation in DF",
-        url="http://test.com",
+        id="test_pcdf_123",
+        title="Operação da PCDF prende criminosos no DF",
+        url="https://www.metropoles.com/pcdf-operacao",
         publishedAt=datetime.now(),
-        source="Test Source",
-        snippet="A major operation happened in Brasilia",
+        source="Metrópoles",
+        snippet="A Polícia Civil do DF realizou busca e apreensão...",
         language="pt"
     )
     
-    save_to_db([item])
+    saved_count = save_to_db([item])
+    assert saved_count == 1
     
-    # Search by title keyword
-    results = search_db("Operation")
+    results = search_db("PCDF")
     assert len(results) == 1
-    assert results[0].id == "test_id_123"
-    assert results[0].title == "Police Operation in DF"
+    assert results[0].id == "test_pcdf_123"
+    assert results[0].source == "Metrópoles"
 
 def test_db_deduplication(mock_db_path):
-    """Test INSERT OR IGNORE behavior"""
+    """Testa a deduplicação de notícias no SQLite"""
     item = NewsItem(
-        id="dup_id",
-        title="Original Title",
-        url="http://test.com",
+        id="dup_id_pcdf",
+        title="Delegado da PCDF coordena apreensão",
+        url="https://www.metropoles.com/delegado-pcdf",
         publishedAt=datetime.now(),
-        source="Test",
-        snippet="Test",
+        source="Metrópoles",
+        snippet="O Delegado da Polícia Civil conduziu o inquérito...",
         language="pt"
     )
     
-    # First save
     save_to_db([item])
-    
-    # Verify it exists via public API
-    results = search_db("Original")
-    assert len(results) == 1, "Initial save failed"
-    assert results[0].id == "dup_id"
+    results = search_db("Delegado")
+    assert len(results) == 1
 
-    # Second save (should be ignored due to ID collision)
-    save_to_db([item]) 
-    
-    # Verify we still have only 1
-    results = search_db("Original")
-    assert len(results) == 1, "Deduplication failed (found multiple or error)"
-
-# --- Tests de Fetcher (Parsing) ---
-from backend.fetchers import NewsFetcher
+    # Segunda tentativa de salvamento do mesmo item
+    new_items = filter_new_items([item])
+    assert len(new_items) == 0, "Deduplicação falhou ao filtrar item repetido"
 
 @patch("backend.fetchers.feedparser.parse")
-def test_google_rss_parsing(mock_parse):
-    """Test parsing of Google RSS feed"""
-    # Mock feedparser response structure
-    mock_entry = MagicMock()
-    mock_entry.title = "Crimes drop in DF"
-    mock_entry.link = "http://g1.com/news"
-    mock_entry.summary = "Statistics show drop..."
-    # published_parsed is a struct_time, let's mock validation passes or exception handling
-    # The code checks hasattr(entry, 'published_parsed')
-    del mock_entry.published_parsed 
-    
+def test_metropoles_rss_pcdf_filtering(mock_parse):
+    """Testa se o fetcher do Metrópoles filtra apenas palavras-chave relativas à PCDF"""
+    entry1 = MagicMock()
+    entry1.title = "PCDF deflagra operação contra estelionato"
+    entry1.link = "https://www.metropoles.com/noticia-1"
+    entry1.summary = "A Polícia Civil do Distrito Federal cumpriu mandados."
+    del entry1.published_parsed
+
+    entry2 = MagicMock()
+    entry2.title = "Show de música agita o centro de Brasília"
+    entry2.link = "https://www.metropoles.com/noticia-2"
+    entry2.summary = "Evento cultural neste fim de semana."
+    del entry2.published_parsed
+
     mock_feed = MagicMock()
-    mock_feed.entries = [mock_entry]
+    mock_feed.entries = [entry1, entry2]
     mock_parse.return_value = mock_feed
-    
+
     fetcher = NewsFetcher()
-    items = fetcher.fetch_google_rss("segurança")
-    
-    assert len(items) == 1
-    assert items[0].title == "Crimes drop in DF"
-    assert items[0].source == "Google News RSS"
+    filtered_items = fetcher.fetch_metropoles_rss()
+
+    # Apenas a notícia contendo PCDF / Polícia Civil do DF deve ser retida
+    assert len(filtered_items) == 1
+    assert filtered_items[0].title == "PCDF deflagra operação contra estelionato"

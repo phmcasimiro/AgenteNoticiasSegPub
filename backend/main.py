@@ -1,186 +1,118 @@
 import os
-import json
-import hashlib
-import redis
 from datetime import datetime
-from typing import List
-from fastapi import FastAPI, Query
+from typing import List, Optional
+from fastapi import FastAPI, Query, Request, status
+from fastapi.responses import JSONResponse
+from fastapi.middleware.cors import CORSMiddleware
 from dotenv import load_dotenv
 
 from .models import NewsItem
-from .database import init_db, save_to_db, search_db, get_recent_news_db
+from .database import init_db, save_to_db, search_db, filter_new_items, get_recent_news_db
+from .fetchers import NewsFetcher
+from .agent import generate_chronological_summary
+from .email_service import send_email_report
 from .logging_config import setup_logging
 
-# Load env variables
 load_dotenv()
-
-# Setup Logger
 logger = setup_logging()
 
-APP_TITLE = "Intelligence News Hub - Segurança Pública"
-REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
+APP_TITLE = "Agente de Notícias - Polícia Civil do DF (PCDF)"
 
-# Redis Global State
-redis_client = None
-REDIS_AVAILABLE = False
-
-# Initialize DB
+# Inicializa banco SQLite
 init_db()
 
 app = FastAPI(title=APP_TITLE)
 
-# --- CORS Middleware (Required for Streamlit Cloud -> Render) ---
-from fastapi.middleware.cors import CORSMiddleware
+# CORS Middleware
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"], # Em produção, substitua pelo domínio do Streamlit App
+    allow_origins=["*"],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
-# --- Security Middleware ---
-from fastapi import Request, HTTPException, status
-from fastapi.responses import JSONResponse
-
-APP_API_KEY = os.getenv("APP_API_KEY")
-if not APP_API_KEY:
-    logger.warning("⚠️ ADD_API_KEY not set! using insecure default for dev.")
-    APP_API_KEY = "insecure_dev_key"
+# Middleware de Segurança por API Key
+APP_API_KEY = os.getenv("APP_API_KEY", "Senha@871113")
 
 @app.middleware("http")
 async def verify_api_key(request: Request, call_next):
-    # Allow Health Check and Docs without Auth
+    # Permite rotas públicas de documentação e raiz
     if request.url.path in ["/", "/docs", "/openapi.json", "/favicon.ico"]:
         return await call_next(request)
     
-    # Check Header
     api_key_header = request.headers.get("X-API-Key")
     if api_key_header != APP_API_KEY:
-        logger.warning(f"⛔ Unauthorized access attempt from {request.client.host}")
+        logger.warning(f"⛔ Tentativa de acesso não autorizada de {request.client.host}")
         return JSONResponse(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            content={"detail": "Invalid or missing API Key"}
+            content={"detail": "Chave de API inválida ou ausente (X-API-Key)"}
         )
     
-    response = await call_next(request)
-    return response
+    return await call_next(request)
 
 @app.get("/")
 def health_check():
-    return {"status": "ok", "service": APP_TITLE, "redis": REDIS_AVAILABLE}
+    return {"status": "ok", "service": APP_TITLE, "timestamp": datetime.now().isoformat()}
 
 @app.get("/news", response_model=List[NewsItem])
-def get_news(q: str = Query(..., description="Termo de busca")):
-    # 1. Cache (Redis) - Circuit Breaker
-    cache_key = f"noticias:{q}"
-    if REDIS_AVAILABLE and redis_client:
-        try:
-            cached = redis_client.get(cache_key)
-            if cached:
-                logger.info(f"Returning cached results for '{q}'")
-                return [NewsItem(**item) for item in json.loads(cached)]
-        except Exception as e:
-            logger.error(f"Redis read error (Skipping): {e}")
+def get_news(q: Optional[str] = Query("", description="Termo de busca opcional")):
+    """Retorna notícias salvas no histórico SQLite em ordem cronológica decrescente."""
+    return search_db(q)
 
-    # 2. Database (SQLite)
-    db_results = search_db(q)
-    
-    if db_results:
-        logger.info(f"Found {len(db_results)} items in DB for '{q}'")
-        return db_results
-
-    # 3. External Search
-    logger.info(f"External search for '{q}'")
-    
-    from ddgs import DDGS
-    items = []
-    try:
-        with DDGS() as ddgs:
-            results = list(ddgs.text(f"{q} Distrito Federal", region="br-pt", safesearch="off", max_results=10))
-            if results:
-                for r in results:
-                    nid = hashlib.sha256(r['href'].encode()).hexdigest()
-                    items.append(NewsItem(
-                        id=nid,
-                        title=r['title'],
-                        url=r['href'],
-                        publishedAt=datetime.now(), 
-                        source="DuckDuckGo",
-                        snippet=r['body'],
-                        language="pt"
-                    ))
-    except Exception as e:
-        logger.error(f"External search error: {e}")
-
-    # Save to DB and Cache
-    if items:
-        save_to_db(items)
-        if REDIS_AVAILABLE and redis_client:
-            try:
-                redis_client.setex(cache_key, 600, json.dumps([i.dict() for i in items], default=str))
-            except Exception as e:
-                logger.warning(f"Failed to cache in Redis: {e}")
-
-    return items
-
-@app.get("/chat")
-def chat_agent(q: str = Query(..., description="Pergunta para o Agente")):
+@app.post("/trigger-pcdf-pipeline")
+def trigger_pcdf_pipeline():
     """
-    Endpoint para conversar com o Agente de Segurança.
+    Acionamento manual do pipeline PCDF (Botão do Streamlit):
+    1. Lê Metrópoles RSS.
+    2. Filtra pelas palavras-chave da PCDF.
+    3. Deduplica com o SQLite.
+    4. Gera resumo cronológico com links via OpenRouter AI.
+    5. Dispara e-mail via email_service.py.
+    6. Grava no banco.
     """
-    from .agent import get_agent_response
-    response_text = get_agent_response(q)
-    return {"response": response_text}
-
-# --- Scheduler Implementation ---
-from apscheduler.schedulers.asyncio import AsyncIOScheduler
-from apscheduler.triggers.cron import CronTrigger
-from .fetchers import NewsFetcher
-
-scheduler = AsyncIOScheduler()
-fetcher = NewsFetcher()
-
-async def scheduled_fetch_job():
-    logger.info("⏰ Starting scheduled fetch job")
-    try:
-        import asyncio
-        loop = asyncio.get_event_loop()
-        items = await loop.run_in_executor(None, fetcher.fetch_all)
-        
-        if items:
-            logger.info(f"✅ Scheduled: Fetched {len(items)} items. Saving...")
-            save_to_db(items)
-        else:
-            logger.info("⚠️ Scheduled: No items found.")
-            
-    except Exception as e:
-        logger.error(f"❌ Scheduled Job Failed: {e}")
-
-@app.post("/force-fetch")
-async def force_fetch_news():
-    """Trigger news fetch immediately (Verification)"""
-    await scheduled_fetch_job()
-    return {"status": "Fetch triggered", "timestamp": datetime.now()}
-
-@app.on_event("startup")
-async def startup_event():
-    logger.info("🚀 Starting up Intelligence News Hub...")
+    logger.info("⚡ Pipeline PCDF acionado manualmente via API/Streamlit...")
     
-    # Initialize Redis with Circuit Breaker
-    global redis_client, REDIS_AVAILABLE
-    try:
-        redis_client = redis.from_url(REDIS_URL, decode_responses=True)
-        redis_client.ping()
-        REDIS_AVAILABLE = True
-        logger.info("✅ Redis Connected")
-    except Exception as e:
-        REDIS_AVAILABLE = False
-        logger.warning(f"⚠️ Redis Connection Failed ({e}). Cache disabled.")
+    fetcher = NewsFetcher()
+    all_filtered = fetcher.fetch_metropoles_rss()
 
-    # Start Scheduler
-    scheduler.add_job(scheduled_fetch_job, CronTrigger(hour=11, minute=0))
-    scheduler.add_job(scheduled_fetch_job, CronTrigger(hour=23, minute=0))
-    scheduler.start()
-    logger.info("⏰ Scheduler started (Jobs at 11:00 and 23:00)")
+    if not all_filtered:
+        return {
+            "status": "warning",
+            "message": "Nenhuma notícia da PCDF encontrada no feed do Metrópoles.",
+            "new_count": 0,
+            "report": "Nenhuma notícia encontrada."
+        }
 
+    # Deduplicação
+    new_items = filter_new_items(all_filtered)
+
+    if not new_items:
+        # Se não há itens novos, podemos gerar o resumo com as notícias mais recentes do banco
+        recent_db_news = get_recent_news_db(limit=10)
+        report = generate_chronological_summary(recent_db_news)
+        return {
+            "status": "info",
+            "message": "Todas as notícias coletadas já constavam no banco de dados. Exibindo últimas matérias arquivadas.",
+            "new_count": 0,
+            "news": [item.dict() for item in recent_db_news],
+            "report": report
+        }
+
+    # Gera relatório com a IA OpenRouter
+    report = generate_chronological_summary(new_items)
+
+    # Dispara e-mail
+    email_sent = send_email_report(report, subject_suffix="(Acionamento Manual PCDF)")
+
+    # Salva no SQLite
+    saved_count = save_to_db(new_items)
+
+    return {
+        "status": "success",
+        "message": f"Pipeline executado! {saved_count} novas notícias processadas.",
+        "new_count": saved_count,
+        "email_sent": email_sent,
+        "news": [item.dict() for item in new_items],
+        "report": report
+    }

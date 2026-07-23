@@ -1,449 +1,192 @@
-# AgenteNoticiasSegPub - Intelligence News Hub
+# AgenteNoticiasSegPub - Agente de Notícias da PCDF
 
-> **Sistema de Inteligência Artificial para Monitoramento e Análise de Informações sobre Segurança Pública.**
-> 
-> *Transformando dados brutos em informações relevantes sobre o Distrito Federal.*
+> **Sistema de Inteligência Artificial para Coleta, Análise Cronológica e Notificação da Polícia Civil do Distrito Federal (PCDF).**
+>
+> *Transformando o feed de notícias em relatórios executivos de inteligência entregues por e-mail e disponíveis em painel web.*
 
-![Status](https://img.shields.io/badge/Status-Production-green)
-![Docker](https://img.shields.io/badge/Docker-Enabled-blue)
+![Status](https://img.shields.io/badge/Status-Production%20Ready-green)
 ![Python](https://img.shields.io/badge/Python-3.10%2B-blue)
-![License](https://img.shields.io/badge/License-MIT-green)
+![Architecture](https://img.shields.io/badge/Architecture-Decoupled%20Microservice-purple)
+![AI](https://img.shields.io/badge/AI%20Engine-OpenRouter%20%2F%20Gemini-orange)
 
 ---
 
-## Sobre o Projeto
+## Guia de Instalação e Execução
 
-O **AgenteNoticiasSegPub** é uma solução desenvolvida para monitorar, coletar e analisar notícias de segurança pública em tempo real. O sistema utiliza múltiplos agentes de busca e Inteligência Artificial Generativa para filtrar e resumir incidentes críticos, oferecendo uma visão clara do cenário de segurança no DF.
+### 1. Configuração do Ambiente Local
 
-Este projeto foi desenvolvido no âmbito do MBA em Inteligência Artificial Generativa do IBMEC/PCDF e foi construído visando implementar um fluxo de trabalho profissional de Engenharia de Software e Engenharia de Inteligência Artificial. Diferente de protótipos baseados em notebooks, esta é uma aplicação **microsserviço**, conteinerizada e pronta para implantação em nuvem.
+1. **Clone o repositório e crie o ambiente virtual Python**:
+   ```bash
+   python -m venv venv
+   # No Windows (PowerShell):
+   .\venv\Scripts\activate
+   ```
+
+2. **Instale as dependências**:
+   ```bash
+   pip install -r requirements.txt
+   ```
+
+3. **Configure o arquivo `.env`**:
+   Copie o modelo `.env.example` para `.env` e preencha suas chaves:
+   ```bash
+   copy .env.example .env
+   ```
+   *Preencha no `.env`:*
+   - `OPENROUTER_API_KEY`: Sua chave de API do OpenRouter.
+   - `SMTP_USER` / `SMTP_PASSWORD`: Suas credenciais de e-mail (ex: Gmail com Senha de App).
+   - `DESTINATION_EMAIL`: E-mail que receberá os relatórios diários.
 
 ---
 
-## Arquitetura Híbrida em Nuvem
+### 2. Execução da Aplicação
 
-O sistema opera em uma arquitetura de microsserviços distribuída, otimizada para tirar proveito dos planos gratuitos de grandes provedores de nuvem (Render e Streamlit Cloud).
-
-```mermaid
-graph TD
-    User((Usuário)) -->|HTTPS| UI[Frontend Streamlit Cloud]
-    
-    subgraph "Render.com (Backend)"
-        API[Backend FastAPI]
-        Cron[Agendador Automático]
-    end
-    
-    subgraph "Persistência & Cache"
-        Redis[(Redis Cache)]
-        DB[(SQLite Interno)]
-    end
-
-    UI -->|JSON + API Key| API
-    API --> Redis
-    API --> DB
-    
-    API -->|IA| Groq[Groq Llama 3]
-    Groq -.->|Fallback| Gemini[Google Gemini]
+#### Passo A: Iniciar o Backend (API FastAPI)
+Em um terminal aberto na raiz do projeto:
+```bash
+python -m uvicorn backend.main:app --reload --port 8001
 ```
 
-### Componentes Principais
-
-1.  **Frontend (Streamlit Cloud)**: Hospeda a interface do usuário. Leve, rápido e se conecta ao backend via API.
-2.  **Backend (Render.com)**: O "cérebro" do sistema. Hospeda a API FastAPI, o banco de dados SQLite e o Scheduler. 
-    *   *Nota: O Render mantém o serviço ativo para processar as requisições do frontend.*
-3.  **Segurança**: A comunicação entre Front e Back é protegida por `X-API-Key`.
-
----
-
-## Guia de Implantação e Execução
-
-Este projeto pode ser rodado de duas formas: **Localmente** (para desenvolvimento) ou **Na Nuvem** (para produção real).
-
-### 1. Desenvolvimento Local (Sua Máquina)
-
-Use este método para testar mudanças no código antes de enviar para o GitHub.
-
-1.  **Instale as dependências**:
-    ```bash
-    pip install -r requirements.txt
-    ```
-
-2.  **Inicie o Backend (Servidor)**:
-    ```bash
-    # Terminal 1
-    python -m uvicorn backend.main:app --reload --port 8001
-    ```
-
-3.  **Inicie o Frontend (Interface)**:
-    ```bash
-    # Terminal 2
-    streamlit run app.py
-    ```
-    *O App abrirá automaticamente no seu navegador (http://localhost:8501).*
-
----
-
-### 2. Implantação em Nuvem (Produção)
-
-Para colocar o sistema no ar "de verdade", usamos uma estratégia dividida:
-
-#### Passo A: Backend (Render.com)
-O Backend processa os dados e a inteligência artificial.
-1.  Crie uma conta no [Render](https://render.com/).
-2.  Clique em **New > Blueprint**.
-3.  Conecte seu repositório GitHub (`AgenteNoticiasSegPub`).
-4.  O Render detectará automaticamente o arquivo `render.yaml`.
-5.  Preencha as variáveis de ambiente solicitadas:
-    *   `GROQ_API_KEY`: Sua chave da Groq.
-    *   `GOOGLE_API_KEY`: Sua chave do Google AI.
-    *   `APP_API_KEY`: Crie uma senha forte (ex: `Segredo123`). **Anote-a!**
-6.  Clique em **Apply**. O deploy levará ~3 minutos.
-7.  **Copie a URL do serviço** gerado (ex: `https://agente-segpub-api-xyz.onrender.com`).
-
-#### Passo B: Frontend (Streamlit Cloud)
-O Frontend é o visual que você acessa.
-1.  Acesse o [Streamlit Cloud](https://streamlit.io/cloud).
-2.  Crie um novo App conectado ao mesmo repositório GitHub.
-3.  Vá em **Settings > Secrets** e configure a conexão com o Backend:
-
-```toml
-# URL que você copiou do Render (SEM BARRA NO FINAL)
-API_URL = "https://agente-segpub-api-xyz.onrender.com"
-
-# A senha que você criou no passo anterior
-APP_API_KEY = "Segredo123"
-
-# Configurações de Login (Copie do seu auth_config.yaml local)
-[credentials]
-usernames.admin.password = "..."
-...
+#### Passo B: Iniciar o Frontend (Interface Streamlit)
+Em um segundo terminal:
+```bash
+streamlit run app.py
 ```
+O aplicativo abrirá automaticamente no seu navegador em `http://localhost:8501`.
 
-4.  Reinicie o App, ele estará conectado ao seu Backend na nuvem
+Ao clicar no botão **"Buscar Notícias PCDF"**, o sistema executará a coleta no Metrópoles, filtrará os termos da PCDF, gerará o resumo com a IA do OpenRouter e enviará o e-mail.
+
+---
+
+### 3. Configuração do Agendador de Tarefas do Windows (Task Scheduler)
+
+Para que a coleta e envio ocorram automaticamente **todos os dias às 11:00 e às 19:00**:
+
+1. Abra o **Agendador de Tarefas do Windows** (`taskschd.msc`).
+2. Clique em **Criar Tarefa Básica...** no menu à direita.
+3. Nomeie a tarefa como: `Agente Notícias PCDF - Manhã`.
+4. Defina o disparador para **Diariamente** e defina o horário inicial para **11:00:00**.
+5. Selecione a ação **Iniciar um programa**.
+6. Em **Programa/script**, selecione o executável do Python do seu projeto:
+   `C:\Caminho\Para\AgenteNoticiasSegPub\venv\Scripts\python.exe`
+7. Em **Adicione argumentos**, preencha:
+   `-m backend.fetch_script`
+8. Em **Iniciar em**, preencha o caminho da pasta raiz do seu projeto:
+   `C:\Caminho\Para\AgenteNoticiasSegPub`
+9. Repita o processo criando uma segunda tarefa para as **19:00:00** (`Agente Notícias PCDF - Noite`).
+
+Pronto! Seu computador executará o script nos dois horários agendados de forma autônoma.
 
 ---
 
+## Arquitetura de Software
 
-## Controle de Acesso e Usuários
+A arquitetura do **AgenteNoticiasSegPub** foi projetada para atuar em um fluxo automatizado e sob demanda. Abaixo, detalhamos cronologicamente o funcionamento do sistema:
 
-Para garantir a segurança do painel administrativo, implementamos um sistema de autenticação robusto.
-
-### Arquitetura de Autenticação (Opção 1 - Ágil)
-Optamos pela arquitetura **Streamlit Authenticator** (baseada em cookies cifrados e configuração local) em detrimento de uma solução complexa baseada em JWT/Banco de Dados. 
-
-**Justificativa:**
-- **Agilidade**: Permitiu implementação imediata sem necessidade de migração de banco de dados.
-- **Suficiência**: Adequada para o cenário atual de uso interno por equipe restrita.
-- **Segurança**: As senhas são armazenadas apenas como **Hashes** seguras (bcrypt), nunca em texto plano.
-
-### Aviso de Segurança
-**NUNCA** commite o arquivo `auth_config.yaml` com senhas reais. Ele deve ser configurado apenas no ambiente de produção.
-
-### Como Gerenciar Usuários
-1.  Utilize o script utilitário para gerar hashes de senha seguras:
-    ```bash
-    python generate_keys.py
-    ```
-2.  Copie as hashes geradas para o arquivo `auth_config.yaml`.
-3.  Reinicie a aplicação para aplicar as alterações.
-
-
-## Desafios Solucionados
-
-A jornada de transformação deste projeto de um notebook acadêmico para um produto de engenharia de software envolveu diversos desafios técnicos:
-
-### 1. Do "Colab" para Microsserviços
-> **Desafio**: O código original era monolítico e difícil de escalar ou manter.
->
-> **Solução**: Desacoplamento total em arquitetura Cliente-Servidor. O Frontend (Streamlit) agora é "burro" e consome uma API (FastAPI) inteligente e centralizada.
-
-### 2. Latência e Limites de API
-> **Desafio**: Consultas repetitivas a LLMs e APIs de busca são lentas e custosas.
->
-> **Solução**: Implementação de **Redis Cache** com TTL (Time-to-Live). Consultas frequentes são respondidas em milissegundos sem tocar nas APIs externas.
-
-### 3. "Dormir Tranquilo" (Automação)
-> **Desafio**: A coleta manual de notícias é insustentável.
->
-> **Solução**: Integração do **APScheduler** no backend. O sistema trabalha sozinho em horários pré-determinados, popular o banco de dados enquanto você dorme.
-
-### 4. Segurança em Produção
-> **Desafio**: APIs expostas sem proteção.
->
-> **Solução**: Implementação de Middleware de Autenticação. Nenhuma requisição passa sem uma `API Key` válida, garantindo integridade e controle de acesso.
+1. **Gatilhos de Entrada**: O fluxo pode ser iniciado de duas formas independentes:
+   - **Manual**: O usuário interage com o frontend em Streamlit (`app.py`), clicando no botão "Buscar Notícias PCDF", o que faz uma requisição HTTP POST para a API FastAPI (`/trigger-pcdf-pipeline`).
+   - **Agendada**: O Agendador de Tarefas do Windows aciona o script CLI (`backend/fetch_script.py`) em horários pré-determinados (11:00 e 19:00).
+2. **Coleta de Dados Direta**: Uma vez acionado, o sistema lê o feed RSS do portal Metrópoles (`https://www.metropoles.com/feed`) através do módulo `fetchers.py`.
+3. **Filtragem de Palavras-Chave**: No próprio módulo de coleta, as notícias são filtradas. O sistema retém estritamente matérias que contenham os termos "Polícia Civil do Distrito Federal", "PCDF" ou "Delegado" no título, descrição ou conteúdo.
+4. **Deduplicação Local (SQLite)**: As notícias filtradas são enviadas para o módulo `database.py`. Ele compara os IDs ou URLs das notícias recentes com os registros existentes no banco de dados local (`data/historico_noticias.db`). Notícias repetidas são descartadas; apenas as **inéditas** prosseguem no fluxo.
+5. **Resumo e Organização via Inteligência Artificial**: As matérias inéditas são passadas para o módulo `agent.py`. Este módulo solicita à API do **OpenRouter** (com fallback para Google Gemini) que leia as notícias, extraia os pontos principais, e gere um relatório executivo formatado com os resumos em ordem estritamente cronológica, acompanhados de seus links originais.
+6. **Notificação por E-mail**: O relatório de inteligência gerado pela IA é enviado ao módulo `email_service.py`. Este componente formata a mensagem adequadamente (em formato MIME) e dispara o e-mail utilizando as configurações SMTP fornecidas, entregando o relatório diretamente na caixa de entrada do usuário.
+7. **Persistência do Histórico**: Após o processamento e envio bem-sucedidos, as notícias inéditas são inseridas no banco de dados SQLite (`data/historico_noticias.db`). Isso encerra o ciclo e garante que elas não serão reprocessadas na próxima execução.
 
 ---
-﻿
-
 
 ## Estrutura do Projeto
 
-Abaixo, um esquema dos principais diretórios e arquivos do projeto:
-
-```
+```text
 AgenteNoticiasSegPub/
-├── app.py                # Frontend (Streamlit) - Interface do usuário e lógica de exibição.
-├── auth_config.yaml      # Configurações de Autenticação (Usuários e Cookies). IGNORADO no Git.
-├── .env                  # Variáveis de Ambiente (API Keys). IGNORADO no Git.
-├── docker-compose.yml    # Orquestração de Containers (Frontend, Backend, Redis).
-├── requirements.txt      # Dependências Python do projeto.
-├── prompt.txt            # Playbook de construção (Engenharia de Prompt).
+├── app.py                    # Frontend (Streamlit) - Interface visual e botão 'Buscar Notícias PCDF'.
+├── auth_config.yaml          # Configurações de autenticação de usuários e cookies (bcrypt).
+├── generate_keys.py          # Utilitário para geração de hashes de senhas seguras (bcrypt).
+├── requirements.txt          # Dependências Python do projeto.
+├── Dockerfile                # Dockerfile da aplicação Frontend.
+├── docker-compose.yml        # Orquestração conteinerizada local (Backend + Frontend).
+├── .env                      # Variáveis de ambiente (Chaves de API e SMTP). IGNORADO no Git.
+├── .env.example              # Modelo de configuração de variáveis de ambiente.
+├── .gitignore                # Arquivos excluídos do controle de versão.
 │
-├── backend/              # Lógica do Servidor (API FastAPI)
-│   ├── main.py           # Ponto de entrada da API, rotas /news, /chat e agendador.
-│   ├── agent.py          # Lógica de Inteligência Artificial (Groq/Gemini).
-│   ├── fetchers.py       # Coletores de Notícias (Google RSS, NewsAPI, DuckDuckGo).
-│   ├── database.py       # Conexão com Banco de Dados (SQLite/Async).
-│   ├── models.py         # Modelos de Dados (Pydantic/SQLAlchemy).
-│   ├── logging_config.py # Configuração de Logs Estruturados.
-│   └── utils.py          # Funções utilitárias (Data, validações).
+├── backend/                  # Serviços Backend (FastAPI e Regras de Negócio)
+│   ├── main.py               # Servidor FastAPI e endpoint /trigger-pcdf-pipeline.
+│   ├── fetch_script.py       # Script CLI executável pelo Agendador do Windows (11:00 e 19:00).
+│   ├── agent.py              # Agente de IA (OpenRouter API com Fallback Gemini).
+│   ├── fetchers.py           # Coletor exclusivo Metrópoles RSS e filtro pelas palavras-chave da PCDF.
+│   ├── database.py           # Conexão e deduplicação no banco SQLite local.
+│   ├── email_service.py      # Serviço independente de formatação e disparo de e-mails via SMTP.
+│   ├── models.py             # Modelos de dados Pydantic (NewsItem).
+│   ├── logging_config.py     # Configuração de logs estruturados.
+│   └── utils.py              # Funções utilitárias.
 │
-├── data/                 # Armazenamento Persistente
-│   └── noticias.db       # Banco de Dados SQLite (Notícias e Logs).
+├── data/                     # Armazenamento Persistente Local
+│   └── historico_noticias.db # Banco de dados SQLite com as notícias armazenadas.
 │
-├── tests/                # Testes Automatizados
-│   ├── test_api.py       # Testes de Integração da API (Endpoints e Auth).
-│   ├── test_scheduler.py # Testes do Agendador (Verificação de Jobs).
-│   ├── test_core_logic.py# Testes Unitários (Banco de Dados e Parsers).
-│   └── test_agent_mock.py# Testes de Resiliência (Fallback de IA).
-│
-└── .github/              # Automação (DevOps)
-    └── workflows/
-        ├── ci.yml            # Pipeline de Linting (Ruff).
-        └── schedule_test.yml # Pipeline Completo de Testes (Pytest).
-```
-
-## Estratégia de Testes e Qualidade
-
-Para garantir a estabilidade de uma aplicação crítica de segurança pública, implementamos uma pirâmide de testes robusta executada automaticamente via **GitHub Actions**:
-
-1.  **Testes de Integração de API** (`test_api.py`):
-    *   Verificam se os endpoints estão respondendo corretamente.
-    *   Garantem que a autenticação (`X-API-Key`) está bloqueando acessos indevidos.
-
-2.  **Testes de Agendamento** (`test_scheduler.py`):
-    *   Validam se o robô de coleta está programado para rodar nos horários críticos (11:00 e 23:00).
-    *   Testam o gatilho manual de emergência (`/force-fetch`).
-
-3.  **Testes de Lógica Core** (`test_core_logic.py`):
-    *   **Banco de Dados**: Garante que notícias são salvas e recuperadas sem duplicidade, usando um banco em memória isolado.
-    *   **Parsers**: Testa a extração de dados de fontes externas (Google RSS, GDELT) simulando respostas variantes para evitar quebras por mudança de layout.
-
-4.  **Testes de Resiliência de IA** (`test_agent_mock.py`):
-    *   Simula falhas na API principal (Groq/Llama 3) para garantir que o sistema ativa automaticamente o **Fallback** para o Google Gemini, mantendo o serviço operacional mesmo em crises.
-
-## Reconstrução do Projeto (Prompt Engineering)
-
-Este projeto inclui um **"Playbook de Reconstrução"** no arquivo `prompt.txt`.
-
-Trata-se de um manual de engenharia de prompt que permite recriar toda a arquitetura do sistema do zero utilizando LLMs (ChatGPT, Claude, Gemini). O arquivo contém:
-
-*   **System Prompts Avançados**: Para configurar a "Persona" do desenvolvedor sênior.
-*   **Sequência Lógica**: Prompts passo-a-passo (4Cs e O-R-A) cobrindo Infraestrutura, Backend, Lógica de IA, Frontend e QA.
-*   **Melhores Práticas**: Instruções que garantem código seguro, validado e documentado.
-
-Caso deseje escalar ou refatorar o projeto, utilize o `prompt.txt` como guia mestre.
-
----
-
-# Guia Didático de Engenharia de Prompt (`prompt2.txt`)
-
-## Engenharia de Prompt e Contexto
-
-### Anatomia de Prompts Eficazes
-
-#### Padrões de Efetividade Comprovados
-
-**1. Regra dos 4 Cs:**
-*   **Claro**: Instruções sem ambiguidade.
-*   **Conciso**: Elimina redundância, mantém o essencial.
-*   **Completo**: Inclui todos os requisitos.
-*   **Consistente**: Padrão previsível nas respostas.
-
-**2. Estrutura O-R-A:**
-*   **Objetivo**: O que deve ser alcançado.
-*   **Regras**: Limitações e condições.
-*   **Ação**: Processo específico a seguir.
-
-**3. Hierarquia de Prioridades:**
-*   1º Segurança/Ética (Não negociável).
-*   2º Formato/Especificação (Crítico para integração).
-*   3º Domínio/Expertise (Qualidade da resposta).
-*   4º Estilo/Comunicação (Experiência do usuário).
-
-### Estrutura de Mensagens: System, User e Assistant
-
-Sistemas de LLM modernos utilizam um sistema de papéis hierárquico:
-
-#### 1. System Message (Mensagem do Sistema)
-*Propósito*: Configurar o contexto permanente e as regras de comportamento.
-*Características*: Primeira mensagem, invisível ao usuário final, define a "Persona".
-
-*Exemplo de Prompt*:
-```json
-{
-  "role": "system",
-  "content": "Você é o núcleo de inteligência do AgenteNoticiasSegPub. Sua função é analisar dados de segurança pública do Distrito Federal. REGRAS: 1. Foco exclusivo em PMDF, PCDF, CBMDF. 2. Formate a saída sempre em JSON."
-}
-```
-
-#### 2. User Message (Mensagem do Usuário)
-*Propósito*: A entrada do usuário ou os dados brutos a serem processados.
-
-*Exemplo*:
-```json
-{
-  "role": "user", 
-  "content": "Resultados da busca web: [DADOS BRUTOS]. Gere o relatório de inteligência."
-}
-```
-
-#### 3. Assistant Message (Mensagem do Assistente)
-*Propósito*: Histórico de respostas ou exemplos (Few-Shot Learning).
-
-*Exemplo (Few-Shot)*:
-```json
-[
-    {"role": "user", "content": "Notícia: 'PMDF apreende drogas...'"},
-    {"role": "assistant", "content": "{\"status\": \"sucesso\", ...}"}
-]
-```
-
-### Papel do System Prompt na Definição de Comportamento
-
-#### Componentes Estratégicos
-
-**A. Definição de Identidade (Persona)**
-Alinha o modelo com o domínio específico.
-```python
-"""
-Você é 'AgenteSegPub-Core', especialista em monitoramento de incidentes e análise criminal no DF.
-"""
-```
-
-**B. Regras de Comportamento (Constraints)**
-Reduz alucinações.
-```python
-"""
-REGRAS ABSOLUTAS:
-1. NUNCA invente fatos.
-2. SEMPRE cite a fonte original.
-3. Ignore notícias de fora do DF.
-"""
-```
-
-**C. Instruções de Processamento (Process)**
-Garante consistência.
-```python
-"""
-PROCESSO:
-1. Filtragem (É segurança do DF?)
-2. Extração (Quem, Quando, Onde?)
-3. Estruturação (JSON para DB)
-"""
-```
-
-**D. Configuração de Tom (Tone)**
-Adapta a comunicação.
-```python
-"""
-TOM: Jornalístico, Técnico e Imparcial (Estilo Briefing).
-"""
-```
-
-### Formatação de Saída: Técnicas Avançadas
-
-#### H. JSON (Integração de Sistemas)
-Ideal para comunicação Backend <-> IA.
-```python
-"""
-FORMATO DE RESPOSTA (JSON):
-{
-    "incidentes": [{ "titulo": "string", "local": "string" }],
-    "risco": "alto|medio|baixo"
-}
-"""
-```
-
-#### J. Markdown (Visualização Humana)
-Ideal para relatórios no Frontend (Streamlit).
-```python
-"""
-Analise os dados e responda em Markdown:
-# Relatório Semanal
-## Panorama Geral
-...
-"""
+└── tests/                    # Suíte de Testes Automatizados (Pytest)
+    ├── test_api.py           # Testes dos endpoints da API e autenticação.
+    └── test_core_logic.py    # Testes do parser Metrópoles, filtragem PCDF e deduplicação.
 ```
 
 ---
 
-# Blueprint de Construção do Projeto (`prompt.txt`)
+## Características de Arquitetura
 
-## 1. Conceito e Estratégia
-Este documento contém a sequência de prompts para reconstruir o projeto "Agente de Notícias de Segurança Pública" do zero.
+* **Desacoplamento Cliente-Servidor (Microsserviço)**: A camada de visualização (Streamlit em `app.py`) é separada da API e das regras de negócio (FastAPI em `backend/main.py`).
+* **Degradação Graciosa (Resiliência em IA)**: O agente de IA consulta primariamente a API do **OpenRouter** (`OPENROUTER_API_KEY`). Caso ocorra indisponibilidade ou a chave não esteja configurada, o sistema ativa transparentemente o fallback para a API do **Google Gemini**.
+* **Zero Overhead de Infraestrutura Externa**: O sistema funciona 100% localmente, eliminando dependências de serviços de nuvem ou caches pesados (como Redis).
+* **Persistência Relacional Leve**: Armazenamento em banco **SQLite** assíncrono em arquivo local (`data/historico_noticias.db`), garantindo portabilidade e deduplicação eficiente baseada em hash de URL/ID.
+* **Comunicação Segura**: A comunicação entre cliente e API é protegida por Middleware de autenticação baseado em cabeçalho `X-API-Key`.
 
-### DNA do Projeto
-*   **Arquitetura**: Microsserviços (Frontend Streamlit + Backend FastAPI + Redis + Worker).
-*   **Stack**: Python 3.10, Docker Compose, SQLite.
-*   **Diferencial**: Resiliência e Testabilidade.
+---
 
-## 2. System Prompt Mestre (A Persona)
-*Prompt inicial para definir o Arquiteto de Software.*
+## Princípios de Design
 
-```json
-{
-  "role": "system",
-  "content": "Você é um Arquiteto de Software Sênior especializado em Python e Microsserviços. SUA MISSÃO: Liderar o desenvolvimento do 'AgenteNoticiasSegPub'. DIRETRIZES: Stack FastAPI/Streamlit/Redis, Segurança via API Key, Código resiliente."
-}
+1. **Single Responsibility Principle (SRP)**:
+   - `fetchers.py`: Exclusivamente responsável pela leitura e filtragem do feed RSS.
+   - `agent.py`: Exclusivamente responsável pela sumarização e organização cronológica via LLM.
+   - `email_service.py`: Exclusivamente responsável pela formatação e disparo da mensagem SMTP.
+   - `database.py`: Exclusivamente responsável pela persistência e deduplicação.
+2. **Resilience First (Resiliência em Primeiro Lugar)**:
+   - Se o envio de e-mail falhar por oscilação de rede, as notícias são salvas no banco de dados e exibidas na tela do usuário normalmente.
+3. **12-Factor App (Configuração por Ambiente)**:
+   - Nenhuma credencial ou URL é codificada de forma rígida (*hardcoded*). Todas as chaves (`OPENROUTER_API_KEY`, `GOOGLE_API_KEY`, `SMTP_PASSWORD`) são injetadas via `.env`.
+
+---
+
+## Registro de Decisões de Arquitetura (ADRs)
+
+### ADR-01: Substituição do Redis por Deduplicação Nativa em SQLite
+* **Contexto**: O projeto originalmente previa o uso de Redis para cache.
+* **Decisão**: Como o objetivo é a execução 100% local e direta, removemos o Redis para simplificar a infraestrutura. A deduplicação passou a ser realizada diretamente em SQLite através da função `filter_new_items()`, que verifica IDs e URLs inéditas antes da persistência.
+
+### ADR-02: Integração com OpenRouter AI como Provedor Primário
+* **Contexto**: Necessidade de resumos executivos de alta qualidade estruturados em ordem cronológica com links diretos.
+* **Decisão**: Adotada a API do OpenRouter (`OPENROUTER_API_KEY`) com fallback transparente para Google Gemini (`GOOGLE_API_KEY`), garantindo disponibilidade contínua na análise das notícias.
+
+### ADR-03: Desacoplamento do Disparo de E-mail
+* **Contexto**: O agente de IA produz o relatório textual, mas não deve gerenciar protocolos de rede SMTP.
+* **Decisão**: O agente de IA apenas devolve a string formatada. O módulo `email_service.py` recebe essa resposta e cuida do empacotamento MIME e envio SMTP.
+
+---
+
+## Testes Automatizados
+
+O sistema foi concebido com uma suíte de testes robusta utilizando o framework **pytest**, o qual permite assegurar a estabilidade das regras de negócios principais e da API.
+
+### Executando os Testes
+Para rodar todos os testes unitários e de integração, acesse a pasta raiz do projeto via terminal e digite:
+```bash
+pytest tests/ -v
 ```
 
-## 3. Fase 1: Infraestrutura e Ambiente
-*Objetivo: Base Docker e Estrutura de Pastas.*
+### O que está sendo testado?
 
-### Prompt 1.1: Estrutura e Docker
-**Objetivo**: Configurar Docker Compose orquestrando Frontend, Backend e Redis.
-**Ação**: Gerar `docker-compose.yml`, `Dockerfile` e `requirements.txt`.
+1. **Testes da Lógica Core (`test_core_logic.py`)**:
+   - **Parser do Metrópoles**: Verifica se a função de leitura (`fetch_metropoles_rss`) consegue extrair corretamente as informações essenciais (título, link, data e descrição) do feed RSS real ou mockado.
+   - **Filtro de Palavras-Chave**: Assegura que matérias sem as palavras "Polícia Civil do Distrito Federal", "PCDF" ou "Delegado" sejam completamente ignoradas.
+   - **Deduplicação de Banco de Dados**: Valida se o banco SQLite (`database.py`) consegue identificar notícias já registradas, impedindo duplicação no envio de e-mails ou na listagem no painel.
 
-## 4. Fase 2: Backend Core e Dados
-*Objetivo: API, Banco de Dados e Logs.*
-
-### Prompt 2.1: Modelos e Banco de Dados
-**Objetivo**: Criar `backend/models.py` (Pydantic) e `backend/database.py` (SQLite).
-**Regras**: Usar `sqlite3` nativo e implementar logs.
-
-### Prompt 2.2: API Main e Segurança
-**Objetivo**: Criar `backend/main.py`.
-**Funcionalidades**: Middleware de Auth (`X-API-Key`), Endpoints `/news` (com Cache Redis) e `/chat`.
-
-## 5. Fase 3: Lógica de Negócio (ETL & AI)
-*Objetivo: Coletores e Agente Inteligente.*
-
-### Prompt 3.1: Fetchers (Coletores)
-**Objetivo**: Criar `backend/fetchers.py`.
-**Métodos**: Google RSS, GDELT, DuckDuckGo. Implementar `fetch_all` com deduplicação.
-
-### Prompt 3.2: Agendador (Scheduler)
-**Objetivo**: Atualizar `backend/main.py` com `APScheduler`.
-**Ação**: Jobs às 11:00 e 23:00. Endpoint `/force-fetch`.
-
-### Prompt 3.3: Agente de IA com Fallback
-**Objetivo**: Criar `backend/agent.py`.
-**Lógica**: Tentar Groq (Llama 3). Se falhar, ativar Fallback para Google Gemini.
-
-## 6. Fase 4: Frontend
-*Objetivo: Interface Visual.*
-
-### Prompt 4.1: Aplicação Streamlit
-**Objetivo**: Criar `app.py`.
-**Layout**: Sidebar (Configs), Tab Monitoramento (Cards de Notícias), Tab Chat (Interação com IA).
-
-## 7. Fase 5: Qualidade e Testes
-*Objetivo: Garantir estabilidade.*
-
-### Prompt 5.1: Testes Automatizados
-**Objetivo**: Criar suite `tests/`.
-**Escopo**: `test_api.py` (Integração), `test_core_logic.py` (Unitários DB/Parser), `test_scheduler.py` (Jobs).
-
-### Prompt 5.2: CI/CD Pipeline
-**Objetivo**: Criar `.github/workflows/schedule_test.yml`.
-**Configuração**: Rodar `pytest` a cada push na main.
+2. **Testes da API (`test_api.py`)**:
+   - **Autenticação**: Garante que os endpoints da API recusem conexões não autorizadas (ausência da chave de API no cabeçalho).
+   - **Gatilho do Pipeline (`/trigger-pcdf-pipeline`)**: Valida o comportamento da API no cenário completo (end-to-end simulado), garantindo que ao receber a requisição do usuário (ou do script agendado), ela engatilhe a coleta, a inteligência artificial e o envio do e-mail de forma correta e síncrona.

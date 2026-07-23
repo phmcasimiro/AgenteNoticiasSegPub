@@ -1,13 +1,12 @@
 import sqlite3
 import os
 from typing import List
+from datetime import datetime
 from .models import NewsItem
 from .logging_config import setup_logging
 
 logger = setup_logging()
 
-# Using absolute path relative to project root or configured via env
-# For now, placing it in data/ folder similar to previous db
 DB_PATH = os.path.join("data", "historico_noticias.db")
 
 def get_connection():
@@ -43,46 +42,94 @@ def init_db():
     logger.info("Database initialized/checked.")
 
 def insert_log(level: str, message: str):
-    """Inserts a log entry into the database."""
+    """Insere registro de log no banco."""
     try:
         conn = get_connection()
         cursor = conn.cursor()
-        from datetime import datetime
         cursor.execute("INSERT INTO logs (timestamp, level, message) VALUES (?, ?, ?)", 
                       (datetime.now().isoformat(), level, message))
         conn.commit()
         conn.close()
     except Exception:
-        # Avoid recursion or crashes in logging
         pass
 
-def save_to_db(items: List[NewsItem]):
+def filter_new_items(items: List[NewsItem]) -> List[NewsItem]:
+    """
+    Compara a lista de notícias recebidas com as notícias salvas no SQLite.
+    Retorna apenas as notícias inéditas (que ainda não existem no banco).
+    """
+    if not items:
+        return []
+    
+    conn = get_connection()
+    cursor = conn.cursor()
+    
+    # Obtém todos os IDs e URLs já cadastrados no banco
+    cursor.execute("SELECT id, url, title FROM noticias")
+    existing_rows = cursor.fetchall()
+    conn.close()
+    
+    existing_ids = {row['id'] for row in existing_rows}
+    existing_urls = {row['url'] for row in existing_rows}
+    existing_titles = {row['title'].strip().lower() for row in existing_rows if row['title']}
+    
+    new_items: List[NewsItem] = []
+    for item in items:
+        clean_title = item.title.strip().lower() if item.title else ""
+        if item.id not in existing_ids and item.url not in existing_urls and clean_title not in existing_titles:
+            new_items.append(item)
+            
+    logger.info(f"🔎 Deduplicação: De {len(items)} notícias coletadas, {len(new_items)} são inéditas.")
+    return new_items
+
+def save_to_db(items: List[NewsItem]) -> int:
+    """Salva a lista de notícias no banco SQLite (ignora duplicatas). Retorna a contagem de novos registros."""
     conn = get_connection()
     cursor = conn.cursor()
     count = 0
     for item in items:
         try:
+            pub_at = item.publishedAt.isoformat() if isinstance(item.publishedAt, datetime) else str(item.publishedAt)
             cursor.execute("""
                 INSERT OR IGNORE INTO noticias (id, title, url, publishedAt, source, snippet, language)
                 VALUES (?, ?, ?, ?, ?, ?, ?)
-            """, (item.id, item.title, item.url, item.publishedAt.isoformat(), item.source, item.snippet, item.language))
-            if cursor.rowcount > 0: count += 1
+            """, (item.id, item.title, item.url, pub_at, item.source, item.snippet, item.language))
+            if cursor.rowcount > 0:
+                count += 1
         except Exception as e:
-            logger.error(f"Error saving item {item.id}: {e}")
+            logger.error(f"Erro ao salvar notícia {item.id}: {e}")
             
     conn.commit()
     conn.close()
     if count > 0:
-        logger.info(f"Saved {count} new items to DB.")
+        logger.info(f"💾 Salvou {count} novas notícias no banco de dados.")
+    return count
 
-def search_db(q: str) -> List[NewsItem]:
+def search_db(q: str = "") -> List[NewsItem]:
+    """Busca notícias no banco pelo termo (ou retorna todas ordenadas por data se vazio)."""
     conn = get_connection()
     cursor = conn.cursor()
-    query = f"%{q}%"
-    cursor.execute("SELECT * FROM noticias WHERE title LIKE ? OR snippet LIKE ? ORDER BY publishedAt DESC", (query, query))
+    if q:
+        query = f"%{q}%"
+        cursor.execute("SELECT * FROM noticias WHERE title LIKE ? OR snippet LIKE ? ORDER BY publishedAt DESC", (query, query))
+    else:
+        cursor.execute("SELECT * FROM noticias ORDER BY publishedAt DESC")
+        
     rows = cursor.fetchall()
     conn.close()
-    return [NewsItem(**dict(r)) for r in rows]
+    
+    results = []
+    for r in rows:
+        d = dict(r)
+        # Parse ISO datetime string back to datetime
+        try:
+            if isinstance(d['publishedAt'], str):
+                d['publishedAt'] = datetime.fromisoformat(d['publishedAt'])
+        except Exception:
+            d['publishedAt'] = datetime.now()
+        results.append(NewsItem(**d))
+        
+    return results
 
 def get_recent_news_db(limit: int = 50) -> List[NewsItem]:
     conn = get_connection()
@@ -90,4 +137,14 @@ def get_recent_news_db(limit: int = 50) -> List[NewsItem]:
     cursor.execute("SELECT * FROM noticias ORDER BY publishedAt DESC LIMIT ?", (limit,))
     rows = cursor.fetchall()
     conn.close()
-    return [NewsItem(**dict(r)) for r in rows]
+    
+    results = []
+    for r in rows:
+        d = dict(r)
+        try:
+            if isinstance(d['publishedAt'], str):
+                d['publishedAt'] = datetime.fromisoformat(d['publishedAt'])
+        except Exception:
+            d['publishedAt'] = datetime.now()
+        results.append(NewsItem(**d))
+    return results
